@@ -1,0 +1,17 @@
+[sampling] greedy=4, sampled=4, probs=[0.22270014 0.         0.         0.         0.77729986]
+[vocab] size=31, bos=1, eos=2
+[tokenize] prompt='hello world' ids=[1, 12, 9, 16, 16, 19, 4, 27, 19, 22, 16, 8] roundtrip='hello world'
+[single] generated ids=[13, 7, 12, 13, 12, 7] text='ichihc'
+[allocator] blocks=32, block_size=8, usage={'used': 0, 'free': 32, 'total': 32}
+[server] submitted requests: ['req-0', 'req-1', 'req-2', 'req-3']
+[server] req-0: tokens=[12, 23, 12, 30, 7] text='hshzc'
+[server] req-1: tokens=[5, 6, 19, 24, 6] text='abotb'
+[server] req-2: tokens=[14, 16, 14, 6, 10] text='jljbf'
+[server] req-3: tokens=[13, 7, 7, 6, 23] text='iccbs'
+[allocator] post-run usage={'used': 0, 'free': 32, 'total': 32}
+[bench] wall=<t>s report keys=['ttft', 'itl', 'throughput', 'percentiles', 'total_time']
+  ttft: {'req-0': 1.0, 'req-1': 1.0, 'req-2': 1.0}
+  itl: {'req-0': 1.0, 'req-1': 1.0, 'req-2': 1.0}
+  throughput: {'tokens_per_second': 3.0, 'requests_per_second': 0.6, 'total_tokens': 15, 'total_requests': 3}
+  percentiles: {50.0: 1.0, 90.0: 1.0, 99.0: 1.0}
+  total_time: 5.0000
