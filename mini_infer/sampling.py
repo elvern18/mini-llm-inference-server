@@ -1,7 +1,7 @@
 """Picking the next token from the model's logits.
 
 Temperature, top-k and top-p reshape the distribution, then we either take
-the argmax or draw a sample. Deep-ML steps 1-6.
+the argmax or draw a sample. Steps 1 to 6.
 """
 
 import numpy as np

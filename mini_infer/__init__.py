@@ -1,8 +1,7 @@
 """mini_infer: a small LLM inference server, built step by step.
 
-The 51 functions come from Deep-ML's "Build a Mini LLM Inference Server"
-project, one per step, grouped into eight files by the part of the project
-they belong to.
+There are 51 functions, one per step, grouped into eight files by the part
+of the server they belong to.
 """
 
 from .sampling import (

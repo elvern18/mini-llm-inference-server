@@ -1,8 +1,8 @@
 """Splitting model.py into the mini_infer package must not change any code.
 
 The original model.py is read straight from git history (a2fe313, the last
-commit Deep-ML synced). All 51 functions have to show up in the package with
-exactly the same source text, docstrings and comments included.
+commit before the split). All 51 functions have to show up in the package
+with exactly the same source text, docstrings and comments included.
 """
 
 import ast

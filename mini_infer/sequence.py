@@ -2,7 +2,7 @@
 
 A request becomes a sequence state (prompt, cache, generated tokens) that is
 decoded until it hits EOS or its token budget. static_batch_generate steps a
-fixed group of sequences together. Deep-ML steps 26-33.
+fixed group of sequences together. Steps 26 to 33.
 """
 
 import numpy as np

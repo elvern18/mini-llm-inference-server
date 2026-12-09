@@ -2,7 +2,7 @@
 
 K and V live in one shared pool of fixed-size blocks. Each sequence has a
 block table that maps its positions to physical blocks, and a finished
-sequence hands its blocks back to the free list. Deep-ML steps 17-25.
+sequence hands its blocks back to the free list. Steps 17 to 25.
 """
 
 import numpy as np

@@ -1,6 +1,6 @@
 """Measuring the server: TTFT, inter-token latency, throughput, percentiles.
 
-The clock here counts decode steps, not seconds. Deep-ML steps 47-51.
+The clock here counts decode steps, not seconds. Steps 47 to 51.
 """
 
 import numpy as np

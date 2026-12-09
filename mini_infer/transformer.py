@@ -2,7 +2,7 @@
 
 model_prefill runs the whole prompt at once and fills the cache.
 model_decode_step feeds one new token and reuses everything already cached.
-Deep-ML steps 10-16.
+Steps 10 to 16.
 """
 
 import numpy as np

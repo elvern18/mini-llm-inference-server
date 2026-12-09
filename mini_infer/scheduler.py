@@ -2,7 +2,7 @@
 
 continuous_batch_step moves every running sequence forward by one token on
 top of the paged cache. The rest is the scheduler: a priority queue,
-admission when there are free blocks, and preemption. Deep-ML steps 34-41.
+admission when there are free blocks, and preemption. Steps 34 to 41.
 """
 
 import heapq

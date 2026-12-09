@@ -1,7 +1,7 @@
 """A character-level tokenizer.
 
 Every character in the training sentences becomes a token, plus four special
-ones: <pad>, <bos>, <eos> and <unk>. Deep-ML steps 7-9.
+ones: <pad>, <bos>, <eos> and <unk>. Steps 7 to 9.
 """
 
 from typing import Dict, List

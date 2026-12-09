@@ -2,7 +2,7 @@
 
 submit_request queues a prompt. drive_until_complete admits, decodes and
 streams one chunk per new token until everything is finished. The last two
-functions turn a finished request into a response. Deep-ML steps 42-46.
+functions turn a finished request into a response. Steps 42 to 46.
 """
 
 import heapq
