@@ -22,6 +22,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib import patheffects  # noqa: E402
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Patch, Rectangle  # noqa: E402
+from matplotlib.transforms import Bbox  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 IMG = ROOT / "docs" / "img"
@@ -33,16 +34,16 @@ import mini_infer.paged_kv as paged_module  # noqa: E402
 import mini_infer.server as server_module  # noqa: E402
 
 plt.rcParams.update({
-    "font.family": "serif", "font.serif": ["cmr10"], "font.monospace": ["cmtt10"],
-    "mathtext.fontset": "cm", "axes.unicode_minus": False, "axes.formatter.use_mathtext": True,
-    "font.size": 9.5, "axes.linewidth": 0.7, "axes.edgecolor": "#333333",
-    "xtick.major.width": 0.7, "ytick.major.width": 0.7, "xtick.labelsize": 8.5, "ytick.labelsize": 8.5,
-    "legend.fontsize": 8.5, "legend.frameon": False,
+    "font.family": "serif", "font.serif": ["STIXGeneral"], "font.monospace": ["DejaVu Sans Mono"],
+    "mathtext.fontset": "stix", "axes.unicode_minus": False, "axes.formatter.use_mathtext": True,
+    "font.size": 10.6, "axes.linewidth": 0.8, "axes.edgecolor": "#333333",
+    "xtick.major.width": 0.8, "ytick.major.width": 0.8, "xtick.labelsize": 9.5, "ytick.labelsize": 9.5,
+    "legend.fontsize": 9.5, "legend.frameon": False,
     "svg.fonttype": "path", "svg.hashsalt": "mini-infer",
     "figure.facecolor": "white", "savefig.facecolor": "white",
 })
 
-INK, EDGE, MUTED = "#1a1a1a", "#3a3a3a", "#666666"
+INK, EDGE, MUTED = "#1a1a1a", "#3a3a3a", "#505050"
 BLUE, ORANGE = "#1f77b4", "#ff7f0e"
 FILL = {"blue": "#dbe8f5", "orange": "#fde5cf", "green": "#e3f1df", "gray": "#ececec",
         "purple": "#e8e1f0", "white": "#ffffff"}
@@ -50,8 +51,20 @@ CORPUS = ["hello world this is a tiny llm", "the quick brown fox jumps over the 
           "paged attention enables continuous batching"]
 SPECIALS = ["<pad>", "<bos>", "<eos>", "<unk>"]
 
+# Sized for a normal (1x) screen, where small, thin, grey text blurs: labels are drawn
+# 12% bigger than the sizes given below and never under 8.6 pt, and every figure is
+# 7.6 in wide but shown 838 px wide, the width of GitHub's README column.
+GROW, SMALLEST, PAD = 1.12, 8.6, 0.08
+SHOW_PX = 838
+
 
 # ---------------------------------------------------------------- drawing ---
+
+def fs(size, mono=False):
+    """Font size on screen. DejaVu Sans Mono runs large, so code is set 10% smaller."""
+    size = max(SMALLEST, size * GROW)
+    return round(size * 0.9 if mono else size, 2)
+
 
 def canvas(w, h):
     fig = plt.figure(figsize=(w, h))
@@ -67,7 +80,7 @@ def text(ax, x, y, s, size=9, mono=False, color=INK, backed=False, **kw):
     kw.setdefault("va", "center")
     if backed:
         kw["bbox"] = dict(fc="white", ec="none", pad=0.8)
-    ax.text(x, y, s, size=size, family="monospace" if mono else "serif", color=color, **kw)
+    ax.text(x, y, s, size=fs(size, mono), family="monospace" if mono else "serif", color=color, **kw)
 
 
 def box(ax, x, y, w, h, fill="white", ls="-", lw=0.8, edge=EDGE, r=0.05):
@@ -84,20 +97,52 @@ def node(ax, x, y, w, h, title, sub=None, fill="white", mono=False, size=9.5):
         text(ax, x + w / 2, y + h * 0.30, sub, 7.8, color=MUTED)
 
 
-def arrow(ax, a, b, rad=0.0, ls="-", color=INK, lw=0.8, halo=False):
-    patch = FancyArrowPatch(a, b, arrowstyle="-|>", mutation_scale=8, lw=lw, color=color,
+def arrow(ax, a, b, rad=0.0, ls="-", color=INK, lw=0.9, halo=False):
+    patch = FancyArrowPatch(a, b, arrowstyle="-|>", mutation_scale=9, lw=lw, color=color,
                             ls=ls, shrinkA=1.5, shrinkB=1.5, connectionstyle=f"arc3,rad={rad}")
     if halo:
         patch.set_path_effects([patheffects.withStroke(linewidth=3.2, foreground="white")])
     ax.add_patch(patch)
 
 
+def drawn_extent(fig):
+    """What is drawn, in inches: plots with their labels, and the shapes and text on
+    a blank canvas, but not the canvas's empty margins."""
+    renderer = fig.canvas.get_renderer()
+    boxes = [t.get_window_extent(renderer) for t in fig.texts if t.get_text()]
+    for ax in fig.axes:
+        if ax.axison:
+            boxes.append(ax.get_tightbbox(renderer))
+            continue
+        for artist in [*ax.patches, *ax.lines, *ax.texts, *ax.collections]:
+            empty_text = isinstance(artist, matplotlib.text.Text) and not artist.get_text()
+            if artist.get_visible() and not empty_text:
+                boxes.append(artist.get_window_extent(renderer))
+    return Bbox.union(boxes).transformed(fig.dpi_scale_trans.inverted())
+
+
+def show_wide(path, width_in):
+    """Change the SVG's display size, not its drawing, so it shows SHOW_PX wide."""
+    svg = path.read_text()
+    size = re.search(r'width="([\d.]+)pt" height="([\d.]+)pt"', svg)
+    k = SHOW_PX * 0.75 / (width_in * 72)  # 1 px is 0.75 pt
+    new = f'width="{float(size[1]) * k:.2f}pt" height="{float(size[2]) * k:.2f}pt"'
+    path.write_text(svg.replace(size[0], new, 1))
+
+
 def save(fig, name, png_dir):
+    """Keep the full width, crop the empty space above and below, and save."""
     IMG.mkdir(parents=True, exist_ok=True)
-    tight = dict(bbox_inches="tight", pad_inches=0.08)
-    fig.savefig(IMG / f"{name}.svg", metadata={"Date": None}, **tight)
+    fig.canvas.draw()
+    width, height = fig.get_size_inches()
+    drawn = drawn_extent(fig)
+    if drawn.x0 < 0 or drawn.x1 > width or drawn.y0 < 0 or drawn.y1 > height:
+        print(f"warning: {name} draws outside its canvas: {drawn}")
+    frame = Bbox.from_extents(0, max(0, drawn.y0 - PAD), width, min(height, drawn.y1 + PAD))
+    fig.savefig(IMG / f"{name}.svg", metadata={"Date": None}, bbox_inches=frame)
+    show_wide(IMG / f"{name}.svg", width)
     if png_dir:
-        fig.savefig(Path(png_dir) / f"{name}.png", dpi=170, **tight)
+        fig.savefig(Path(png_dir) / f"{name}.png", dpi=170, bbox_inches=frame)
     plt.close(fig)
 
 
@@ -215,7 +260,7 @@ def fig_overview(trace, png):
             text(ax, x + w / 2, y - 0.13, file, 7.2, mono=True, color=MUTED)
     for (x0, w0, *_), (x1, *_) in zip(stations, stations[1:]):
         arrow(ax, (x0 + w0, y + h / 2), (x1, y + h / 2))
-    box(ax, 2.45, 1.62, 5.15, 1.28, fill="none", ls=(0, (3, 2)), lw=0.7, edge=MUTED, r=0.08)
+    box(ax, 2.45, 1.62, 5.08, 1.28, fill="none", ls=(0, (3, 2)), lw=0.7, edge=MUTED, r=0.08)
     text(ax, 2.55, 2.74, "repeated every decode step (one tick)", 8, color=MUTED, ha="left")
     # the paged KV pool underneath
     box(ax, 2.55, 0.12, 4.95, 1.02, fill="purple")
@@ -227,7 +272,7 @@ def fig_overview(trace, png):
     for b in range(32):
         bx, by = 4.38 + (b % 16) * 0.19, 0.67 - (b // 16) * 0.27
         fc = BLUE if owners.get(b) == 0 else ("#9fb7cf" if b in owners else "white")
-        ax.add_patch(Rectangle((bx, by), 0.15, 0.2, fc=fc, ec=EDGE, lw=0.5))
+        ax.add_patch(Rectangle((bx, by), 0.15, 0.2, fc=fc, ec=EDGE, lw=0.7))
     for x_mid, label, up in [(3.01, "allocate", False), (4.18, "write, gather", True), (7.22, "free", False)]:
         arrow(ax, (x_mid, y - 0.25), (x_mid, 1.16))
         if up:
@@ -270,7 +315,7 @@ def fig_code_map(png):
     legend = [("blue", "model"), ("purple", "memory"), ("orange", "batching"), ("green", "serving"),
               ("gray", "measuring")]
     for i, (group, label) in enumerate(legend):
-        ax.add_patch(Rectangle((5.35, 3.1 - i * 0.2), 0.16, 0.12, fc=FILL[group], ec=EDGE, lw=0.5))
+        ax.add_patch(Rectangle((5.35, 3.1 - i * 0.2), 0.16, 0.12, fc=FILL[group], ec=EDGE, lw=0.7))
         text(ax, 5.6, 3.16 - i * 0.2, label, 7.8, ha="left")
     save(fig, "fig2-code-map", png)
 
@@ -281,13 +326,13 @@ def fig_journey(trace, png):
     top = 4.42
     for name, x in lanes.items():
         node(ax, x - 0.6, top, 1.2, 0.34, name, fill="gray" if name != "KV pool" else "purple")
-        ax.plot([x, x], [top, 0.3], color=MUTED, lw=0.6, ls=(0, (2, 2)))
+        ax.plot([x, x], [top, 0.3], color=MUTED, lw=0.8, ls=(0, (2, 2)))
     c, s, m, p = lanes.values()
     retire_tick, retire_blocks = trace["retired"]["req-0"]
     tokens = "".join(ch["text"] for tick in trace["ticks"] for ch in tick if ch["request_id"] == "req-0")
     extra = [blk for tick, rid, blk in trace["allocated"] if rid == "req-0"][2:]
     rows = [  # y, from, to, label, mono, dashed
-        (4.12, c, s, "submit ``hello world''", False, False),
+        (4.12, c, s, "submit “hello world”", False, False),
         (3.62, s, p, "allocate 2 blocks: 31, 30", False, False),
         (3.37, s, p, "prefill: 12 K/V rows", False, False),
         (3.07, s, m, "decode step", False, False),
@@ -307,44 +352,44 @@ def fig_journey(trace, png):
     for yy, label in [(4.12, "tick 0"), (3.5, "tick 1"), (1.9, "ticks 2-4"), (1.06, f"tick {retire_tick}")]:
         text(ax, 0.05, yy, label, 7.8, color=MUTED, ha="left")
     for yy in (3.8, 2.12, 1.66):
-        ax.plot([0.05, 7.5], [yy, yy], color="#cccccc", lw=0.5)
+        ax.plot([0.05, 7.5], [yy, yy], color="#bdbdbd", lw=0.7)
     save(fig, "fig3-journey", png)
 
 
 def fig_kv_cache(png):
     fig = plt.figure(figsize=(7.6, 2.9))
-    ax = fig.add_axes((0.08, 0.2, 0.38, 0.72))
+    ax = fig.add_axes((0.08, 0.27, 0.38, 0.66))
     steps = np.arange(1, 6)
     without, with_cache = 12 + steps - 1, np.array([12, 1, 1, 1, 1])
     ax.bar(steps - 0.19, without, 0.36, color=BLUE, label="no cache: recompute everything")
     ax.bar(steps + 0.19, with_cache, 0.36, color=ORANGE, label="KV cache: one new row")
     for x, v in zip(steps - 0.19, without):
-        ax.text(x, v + 0.4, str(v), ha="center", size=7.5)
+        ax.text(x, v + 0.4, str(v), ha="center", size=fs(7.5))
     for x, v in zip(steps + 0.19, with_cache):
-        ax.text(x, v + 0.4, str(v), ha="center", size=7.5)
+        ax.text(x, v + 0.4, str(v), ha="center", size=fs(7.5))
     ax.set_xticks(steps)
     ax.set_xlabel("token being generated")
     ax.set_ylabel("K/V rows computed")
     ax.set_ylim(0, 22)
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(loc="upper left", handlelength=1.0)
-    fig.text(0.27, 0.03, f"(a) Work per new token ({without.sum()} vs {with_cache.sum()} rows in total)", ha="center", size=9)
+    fig.text(0.27, 0.03, f"(a) Work per new token ({without.sum()} vs {with_cache.sum()} rows in total)", ha="center", size=fs(9))
     cv = fig.add_axes((0.52, 0.12, 0.46, 0.84))
     cv.set_xlim(0, 3.5)
     cv.set_ylim(0, 2.45)
     cv.axis("off")
     for label, x0 in [("K", 0.55), ("V", 1.7)]:
-        cv.text(x0 + 0.4, 2.33, label, ha="center", size=9)
+        cv.text(x0 + 0.4, 2.33, label, ha="center", size=fs(9))
         for r in range(16):
             yy = 2.2 - (r + 1) * 0.125
             for col in range(8):
                 fc = FILL["blue"] if r < 12 else FILL["orange"]
-                cv.add_patch(Rectangle((x0 + col * 0.1, yy), 0.1, 0.125, fc=fc, ec="#8a8a8a", lw=0.3))
+                cv.add_patch(Rectangle((x0 + col * 0.1, yy), 0.1, 0.125, fc=fc, ec="#8a8a8a", lw=0.45))
     cv.plot([0.45, 0.45], [2.2 - 12 * 0.125, 2.2], color=INK, lw=0.7)
-    cv.text(0.38, 2.2 - 6 * 0.125, "prefill:\n12 rows\nat once", ha="right", va="center", size=7.5)
+    cv.text(0.38, 2.2 - 6 * 0.125, "prefill:\n12 rows\nat once", ha="right", va="center", size=fs(7.5))
     for r in range(12, 16):
-        cv.text(2.6, 2.2 - (r + 0.5) * 0.125, f"+1 row, step {r - 10}", va="center", size=7.3)
-    cv.text(1.75, 0.02, "(b) The cache when token 5 comes out", ha="center", size=9)
+        cv.text(2.6, 2.2 - (r + 0.5) * 0.125, f"+1 row, step {r - 10}", va="center", size=fs(7.3))
+    cv.text(1.75, 0.02, "(b) The cache when token 5 comes out", ha="center", size=fs(9))
     save(fig, "fig4-kv-cache", png)
 
 
@@ -359,7 +404,7 @@ def fig_paged(trace, png):
         for slot in range(8):
             used = b * 8 + slot < rows_used
             ax.add_patch(Rectangle((0.8 + slot * cell, y0), cell, cell, fc=FILL["blue"] if used else "white",
-                                   ec=EDGE if used else "#9a9a9a", lw=0.5, ls="-" if used else (0, (1.5, 1.5))))
+                                   ec=EDGE if used else "#8a8a8a", lw=0.7, ls="-" if used else (0, (1.5, 1.5))))
     text(ax, 1.48, 1.32, "7 empty slots: internal fragmentation", 7.3, color=MUTED)
     text(ax, 1.48, 0.72, "(a) req-0's 17 K/V rows,\nin logical blocks of 8", 8.6)
     tx = 2.6
@@ -378,8 +423,8 @@ def fig_paged(trace, png):
         owner = owners.get(blk)
         fc = FILL["blue"] if owner == "req-0" else (FILL["gray"] if owner else "white")
         ax.add_patch(Rectangle((x0, y0 - size), size, size, fc=fc, ec=BLUE if owner == "req-0" else EDGE,
-                               lw=1.1 if owner == "req-0" else 0.5, ls="-" if owner else (0, (1.5, 1.5))))
-        text(ax, x0 + 0.05, y0 - 0.07, str(blk), 6.3, color=MUTED, ha="left")
+                               lw=1.2 if owner == "req-0" else 0.7, ls="-" if owner else (0, (1.5, 1.5))))
+        text(ax, x0 + 0.05, y0 - 0.07, str(blk), 6.3, color=MUTED, ha="left", bbox=dict(fc=fc, ec="none", pad=0.3))
         if owner:
             text(ax, x0 + size / 2, y0 - size * 0.62, owner.replace("req-", "r"), 7.2, mono=True)
         centres[blk] = (x0, y0 - size / 2)
@@ -419,15 +464,15 @@ def fig_batching(png):
     axes[0].legend(handles=[Patch(color=BLUE, label="generating a token"),
                             Patch(fc=FILL["gray"], hatch="////", ec="#b0b0b0", lw=0, label="slot held, idle")],
                    loc="upper right", handlelength=1.4)
-    axes[0].text(7.1, -0.45, "second wave can start", size=7.5, color=MUTED, va="center")
+    axes[0].text(7.1, -0.45, "second wave can start", size=fs(7.5), color=MUTED, va="center")
     for i, ticks in enumerate(continuous):
         axes[1].barh(i, len(ticks), left=ticks[0] - 1, height=0.62, color=BLUE)
     axes[1].set_xlabel("decode step")
     for ax, end, letter, name in [(axes[0], end_static, "a", "Static batching: a batch of 4 runs until its longest request is done"),
                                   (axes[1], end_cont, "b", "Continuous batching: a free slot is refilled on the next step")]:
-        ax.text(end + 0.12, len(lengths) - 1, f"{end} steps\n{busy / (4 * end):.0%} of slots busy", size=7.8,
+        ax.text(end + 0.12, len(lengths) - 2, f"{end} steps\n{busy / (4 * end):.0%} of slots busy", size=fs(7.8),
                 va="center")
-        ax.set_title(f"({letter}) {name}", size=9, loc="left", pad=6)
+        ax.set_title(f"({letter}) {name}", size=fs(9), loc="left", pad=6)
     save(fig, "fig6-batching", png)
 
 
@@ -446,12 +491,9 @@ def fig_scheduler(png):
     arrow(ax, (5.15, y + h / 2), (6.05, y + h / 2))
     text(ax, 5.6, y + h / 2 + 0.3, "EOS or", 7.6)
     text(ax, 5.6, y + h / 2 + 0.15, "budget", 7.6)
-    ax.add_patch(FancyArrowPatch((4.2, y + h), (4.7, y + h), arrowstyle="-|>", mutation_scale=8, lw=0.8,
+    ax.add_patch(FancyArrowPatch((4.2, y + h), (4.7, y + h), arrowstyle="-|>", mutation_scale=9, lw=0.9,
                                  color=INK, connectionstyle="arc3,rad=-1.6"))
     text(ax, 4.45, y + h + 0.62, "one token per step", 7.6)
-    arrow(ax, (3.75, y + 0.12), (2.55, y + 0.12), ls=(0, (3, 2)), color="#b03a2e")
-    text(ax, 3.15, y - 0.2, "preempt: free its blocks, re-queue it", 7.6, color="#b03a2e")
-    text(ax, 3.15, y - 0.37, "(written, but the server loop never calls it)", 7.3, color="#b03a2e")
     save(fig, "fig7-scheduler", png)
 
 
@@ -471,12 +513,12 @@ def fig_stream(trace, png):
         text(ax, 0.75, yy + ch_h / 2, prompt, 8.2, mono=True, ha="left", color=MUTED)
         for t, chunk in enumerate(grid[rid]):
             fc = FILL["orange"] if chunk["finished"] else FILL["blue"]
-            ax.add_patch(Rectangle((x0 + t * cw + 0.03, yy), cw - 0.06, ch_h, fc=fc, ec=EDGE, lw=0.5))
+            ax.add_patch(Rectangle((x0 + t * cw + 0.03, yy), cw - 0.06, ch_h, fc=fc, ec=EDGE, lw=0.7))
             text(ax, x0 + t * cw + cw / 2, yy + ch_h / 2, chunk["text"], 9, mono=True)
         final = "".join(c["text"] for c in grid[rid])
         arrow(ax, (x0 + 5 * cw + 0.08, yy + ch_h / 2), (x0 + 5 * cw + 0.45, yy + ch_h / 2))
         text(ax, x0 + 5 * cw + 0.55, yy + ch_h / 2, final, 9, mono=True, ha="left")
-    ax.add_patch(Rectangle((5.95, 2.31), 0.15, 0.13, fc=FILL["orange"], ec=EDGE, lw=0.5))
+    ax.add_patch(Rectangle((5.95, 2.31), 0.15, 0.13, fc=FILL["orange"], ec=EDGE, lw=0.7))
     text(ax, 6.15, 2.38, "finished=True", 7.5, mono=True, ha="left")
     first = grid["req-0"][0]
     sample = "{" + ", ".join(f"'{k}': {v!r}" for k, v in first.items()) + "}"
@@ -503,17 +545,20 @@ def fig_sampling(png):
                 colour = ORANGE if (is_prob and v == values.max()) else BLUE
                 ax.bar(i, v, 0.7, color=colour)
                 offset = 0.03 if is_prob else (0.15 if v >= 0 else -0.5)
-                ax.text(i, v + offset, f"${v:.2f}$", ha="center", size=6.5)
+                label = "$0$" if is_prob and v == 0 else f"${v:.2f}$"
+                ax.text(i, v + offset, label, ha="center", size=fs(6.5))
             else:
                 ax.bar(i, -0.6, 0.7, color=FILL["gray"], hatch="////", edgecolor="#b0b0b0", lw=0)
-                ax.text(i, -0.95, r"$-\infty$", ha="center", size=7)
-        ax.axhline(0, color=EDGE, lw=0.6)
+        masked = [i for i, v in enumerate(values) if not np.isfinite(v)]
+        if masked:
+            ax.text(np.mean(masked), -0.95, r"$-\infty$", ha="center", size=fs(7))
+        ax.axhline(0, color=EDGE, lw=0.8)
         ax.set_xticks(ids)
         ax.set_ylim((0, 1.08) if is_prob else (-2.4, 4.6))
         ax.spines[["top", "right"]].set_visible(False)
-        ax.set_xlabel("token id", size=7.5, labelpad=1)
-        ax.tick_params(labelsize=7)
-        ax.text(0.5, -0.44, title, transform=ax.transAxes, ha="center", size=8.2)
+        ax.set_xlabel("token id", size=fs(7.5), labelpad=1)
+        ax.tick_params(labelsize=fs(7))
+        ax.text(0.5, -0.44, title, transform=ax.transAxes, ha="center", size=fs(8.2))
     save(fig, "fig9-sampling", png)
 
 
@@ -533,18 +578,19 @@ def fig_metrics(png):
     ax.spines[["top", "right", "left"]].set_visible(False)
     ax.tick_params(axis="y", length=0)
     ax.annotate("", (1, -0.45), (0, -0.45), arrowprops=dict(arrowstyle="<->", lw=0.7, shrinkA=0, shrinkB=0))
-    ax.text(0.5, -0.62, f"TTFT = {report['ttft'][rids[0]]:.0f} step", ha="center", size=7.6)
+    ax.text(0.5, -0.62, f"TTFT = {report['ttft'][rids[0]]:.0f} step", ha="center", size=fs(7.6))
     ax.annotate("", (3, 0.55), (2, 0.55), arrowprops=dict(arrowstyle="<->", lw=0.7, shrinkA=0, shrinkB=0))
-    ax.text(2.5, 0.42, f"ITL = {report['itl'][rids[1]]:.0f} step", ha="center", size=7.6)
+    ax.text(2.5, 0.42, f"ITL = {report['itl'][rids[1]]:.0f} step", ha="center", size=fs(7.6))
     tput = report["throughput"]
-    lines = [f"{tput['total_tokens']} tokens in {report['total_time']:.0f} steps",
-             f"= {tput['tokens_per_second']:.0f} tokens per step",
-             "(the report calls it tokens_per_second)"]
-    for i, line in enumerate(lines):
-        fig.text(0.7, 0.74 - i * 0.13, line, size=8.2 if i < 2 else 7.6, color=INK if i < 2 else MUTED,
-                 family="monospace" if i == 2 else "serif")
-    fig.text(0.7, 0.33, "open circle: submit, dot: token,", size=7.6, color=MUTED)
-    fig.text(0.7, 0.2, "square: last token", size=7.6, color=MUTED)
+    lines = [(f"{tput['total_tokens']} tokens in {report['total_time']:.0f} steps", INK, False),
+             (f"= {tput['tokens_per_second']:.0f} tokens per step", INK, False),
+             ("the report calls this", MUTED, False),
+             ("tokens_per_second", MUTED, True)]
+    for i, (line, colour, mono) in enumerate(lines):
+        fig.text(0.7, 0.8 - i * 0.12, line, size=fs(8.2 if i < 2 else 7.6, mono), color=colour,
+                 family="monospace" if mono else "serif")
+    fig.text(0.7, 0.24, "open circle: submit, dot: token,", size=fs(7.6), color=MUTED)
+    fig.text(0.7, 0.12, "square: last token", size=fs(7.6), color=MUTED)
     save(fig, "fig10-metrics", png)
 
 
