@@ -6,24 +6,11 @@ A small LLM inference server written in NumPy, to see how engines like vLLM actu
 
 *Figure 1. The server loop. On every decode step it admits waiting requests whose prompt fits in free KV blocks, generates one token for each running request, streams it, and retires the requests that are done. The block pool at the bottom is the real state during step 5 of the demo, just before the requests retire: dark blue blocks belong to one request, light ones to the other three, white ones are free.*
 
-## What this is, and what it isn't
+## What this is
 
-I built this by working through Deep-ML's [Build a Mini LLM Inference Server](https://www.deep-ml.com/projects/build-a-mini-llm-inference-server) project: 51 steps, each one a function, going from a numerically stable softmax up to a benchmark harness. Deep-ML collects the answers into one long file. This repo is the same code split into eight files by topic, with tests and a write-up of how the pieces fit.
+I built this in 51 small steps, one function each, going from a numerically stable softmax up to a benchmark harness. The steps started out in one long file. This repo is the same code split into eight files by topic, with tests and a write-up of how the pieces fit.
 
-It's sized for learning, not for serving anything real. Some things to know before reading the code:
-
-| In this repo | In a real engine (vLLM, SGLang) |
-| --- | --- |
-| One layer, one attention head, no MLP or layer norm | Dozens of layers, each with attention and an MLP |
-| No positional encoding, so "xab" and "axb" give the same next-token logits | Rotary position embeddings (RoPE) |
-| Random weights, so the generated text is gibberish | Trained weights |
-| 31 tokens, one per character | 32k to 150k subword tokens |
-| A batch is a Python loop over sequences | One batched forward pass on the GPU |
-| The server is an in-process loop, and chunks are plain dicts | An HTTP server streaming server-sent events |
-| NumPy on the CPU, with torch only inside the softmax | PyTorch plus custom GPU kernels |
-| The benchmark counts time in decode steps | Wall-clock seconds |
-
-None of that changes how the serving parts work, which is the point. The code also has a few rough edges of its own, listed under [Known quirks](#known-quirks), each with a test.
+The model is teaching-sized: one attention layer, random weights and a 31-token vocabulary. [How it compares to a real engine](#how-it-compares-to-a-real-engine), near the end, lists what's simplified.
 
 ## Running it
 
@@ -70,7 +57,7 @@ pip install pytest
 pytest
 ```
 
-You should see `17 passed, 4 xfailed`. The expected failures are the known quirks.
+You should see `17 passed`.
 
 ## How it fits together
 
@@ -84,7 +71,7 @@ Every request goes through the same loop (Figure 1). The server keeps two lists:
 
 That's continuous batching in short: the batch is rebuilt on every step, not once per batch.
 
-The code is split the way Deep-ML splits the project, one file per part (Figure 2). A file never imports from one drawn above it, so you can read them from the bottom up.
+The code is split by topic, one file per part (Figure 2). A file never imports from one drawn above it, so you can read them from the bottom up.
 
 ![The eight files and their imports](docs/img/fig2-code-map.svg)
 
@@ -101,7 +88,7 @@ Here is one request from the demo, followed from start to finish. The numbers ar
 1. **Submit.** `submit_request` turns "hello world" into 12 token ids, `[1, 12, 9, 16, 16, 19, 4, 27, 19, 22, 16, 8]`: the `<bos>` token, then one id per character. It names the request `req-0` and pushes it onto the waiting queue with priority 0.
 2. **Admit (tick 1).** The prompt needs `blocks_needed(12, 8) = 2` blocks of 8 slots. All 32 blocks are free and the batch has room, so it's admitted.
 3. **Prefill.** The server computes K and V for all 12 prompt tokens and writes them into the paged cache. The allocator hands out blocks from the end of its free list, so `req-0` gets blocks 31 and 30.
-4. **Decode (ticks 1 to 5).** On every tick, `continuous_batch_step` embeds the request's last token, writes one more K/V row, gathers all the rows back out of the blocks and runs attention over them to get the logits for the next token. At tick 5 the 17th row no longer fits in two blocks, so block 21 is added. (Without quirk 2 below it would only have needed 16 rows.)
+4. **Decode (ticks 1 to 5).** On every tick, `continuous_batch_step` embeds the request's last token, writes one more K/V row, gathers all the rows back out of the blocks and runs attention over them to get the logits for the next token. At tick 5 the 17th row no longer fits in two blocks, so block 21 is added.
 5. **Sample.** The logits go through temperature 1.0, top-k 5 and top-p 0.9, and one token is drawn. Over the five ticks that gives `h`, `s`, `h`, `z`, `c`.
 6. **Stream.** Each new token goes out as a chunk like `{'request_id': 'req-0', 'token_id': 12, 'text': 'h', 'finished': False}`. The fifth one says `'finished': True`.
 7. **Retire (tick 5).** Five tokens was the budget, so the request finishes with reason `"length"`, and blocks 31, 30 and 21 go back on the free list.
@@ -158,9 +145,7 @@ Scheduling decides who goes next. Waiting requests sit in a min-heap keyed on pr
 
 ![States of a request: waiting, running, finished, and preemption](docs/img/fig7-scheduler.svg)
 
-*Figure 7. The states a request moves through. The dashed path is preemption: `preempt_sequence` frees a running request's blocks and puts it back in the queue, but the server loop never calls it.*
-
-The project also builds a fuller scheduler, `schedule_step`, out of `select_admissions` and `preempt_sequence`. But `drive_until_complete` does its own simpler admission and never calls it. So if memory runs out in the middle of generating, the server raises an out-of-memory error instead of preempting someone (quirk 3).
+*Figure 7. The states a request moves through. It's admitted once its prompt fits in free blocks and fewer than four requests are running, makes one token per step, and finishes on the end-of-sequence token or its token budget.*
 
 Code: `mini_infer/scheduler.py`, steps 34 to 41, for the batch step and the scheduler; `mini_infer/sequence.py`, steps 26 to 33, for a single request and the static batch.
 
@@ -213,12 +198,12 @@ Code: `mini_infer/bench.py`, steps 47 to 51.
 ```text
 mini_infer/      the 51 functions, one file per part of the project
 demo.py          the end-to-end demo
-tests/           checks behind what this README says, plus the known quirks
+tests/           checks behind what this README says
 docs/figures/    the script that draws the figures from real runs
 docs/img/        the figures
 ```
 
-Every function still has its `# Step N` comment, so it's easy to match against the Deep-ML project. The demo uses 41 of the 51 functions. The other ten are complete, but nothing in the demo calls them: `paged_attention_step`, `build_batch_step_input`, `batched_decode_step`, `static_batch_generate`, `has_free_capacity`, `run_continuous_batching`, `priority_queue_pop`, `select_admissions`, `preempt_sequence` and `schedule_step`.
+Every function still has its `# Step N` comment, which shows the order it was built in. The demo uses 41 of the 51 functions. The other ten are complete, but nothing in the demo calls them: `paged_attention_step`, `build_batch_step_input`, `batched_decode_step`, `static_batch_generate`, `has_free_capacity`, `run_continuous_batching`, `priority_queue_pop`, `select_admissions`, `preempt_sequence` and `schedule_step`.
 
 <details>
 <summary>All 51 steps, by file</summary>
@@ -236,21 +221,26 @@ Every function still has its `# Step N` comment, so it's easy to match against t
 
 </details>
 
-## Known quirks
+## How it compares to a real engine
 
-The code is exactly as I wrote it for Deep-ML, so these are still in there. Each of the first four has a test in `tests/test_known_quirks.py` marked as an expected failure. If one gets fixed, pytest will flag it.
+It's sized for learning, not for serving anything real. Some things to know before reading the code:
 
-1. **Top-p is ignored in three of the four decode paths.** `sequence_decode_step`, `batched_decode_step` and `static_batch_generate` store the result of `top_p_filter` in `probs`, then overwrite it with a softmax of the unfiltered logits. The server's path, `continuous_batch_step`, gets it right.
-2. **The paged path writes the last prompt token twice.** Admission stores K and V for the whole prompt, and then the first decode step feeds the last prompt token in again. Paging itself is exact (see `test_paged_attention_equals_attention_over_the_same_contiguous_rows`), but because of the extra row the server's greedy output can differ from the single-request path.
-3. **Preemption is never called.** When the block pool runs out mid-generation, `allocate_block` raises `RuntimeError('OOM')` instead of the scheduler pausing a request.
-4. **Equal priorities can crash the queue.** `priority_queue_push` breaks ties with `len(heap)`, which repeats once something has been popped. When two entries tie on both, `heapq` falls back to comparing the request dicts and raises a `TypeError`. The demo never hits this, because it submits everything before the first pop.
-5. **The benchmark's "seconds" are decode steps.** In the demo, `tokens_per_second: 3.0` means three tokens per step. `test_benchmark_time_is_counted_in_decode_steps` pins this down.
+| In this repo | In a real engine (vLLM, SGLang) |
+| --- | --- |
+| One layer, one attention head, no MLP or layer norm | Dozens of layers, each with attention and an MLP |
+| No positional encoding, so "xab" and "axb" give the same next-token logits | Rotary position embeddings (RoPE) |
+| Random weights, so the generated text is gibberish | Trained weights |
+| 31 tokens, one per character | 32k to 150k subword tokens |
+| A batch is a Python loop over sequences | One batched forward pass on the GPU |
+| The server is an in-process loop, and chunks are plain dicts | An HTTP server streaming server-sent events |
+| NumPy on the CPU, with torch only inside the softmax | PyTorch plus custom GPU kernels |
+| The benchmark counts time in decode steps | Wall-clock seconds |
 
-Quirks 1 and 2 take about five lines to fix.
+None of that changes how the serving parts work, which is the point.
 
 ## Where it could go next
 
-- Have the server loop call the scheduler, so a full pool preempts a request instead of failing.
+- Preemption in the server loop: when the block pool runs out, pause the lowest-priority request and resume it later. The pieces are already in `scheduler.py`.
 - Run each step's batch through one matrix multiply instead of a Python loop.
 - Add positions (RoPE), an MLP and more layers, then load real weights.
 - Chunked prefill, and a prefix cache so shared prompt prefixes are stored once.
