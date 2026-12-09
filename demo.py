@@ -1,11 +1,11 @@
 """
-Build a Mini LLM Inference Server scaffold.
+Build a Mini LLM Inference Server demo.
 
-Run this with: python scaffold.py
-Uses functions defined in model.py.
+Run this with: python demo.py
+Uses the functions in the mini_infer package.
 """
 
-from model import *  # noqa: F401, F403 (pulls in your solution functions)
+from mini_infer import *  # noqa: F401, F403 (all 51 functions)
 
 """End-to-end demo for the Mini LLM Inference Server project."""
 
