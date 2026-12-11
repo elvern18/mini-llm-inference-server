@@ -13,7 +13,7 @@ requires-python = ">=3.10"
 dependencies = ["numpy", "torch"]
 
 [project.optional-dependencies]
-dev = ["pytest", "matplotlib"]
+dev = ["pytest", "matplotlib", "brotli"]
 
 [tool.setuptools]
 packages = ["mini_infer"]
